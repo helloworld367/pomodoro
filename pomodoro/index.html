@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>番茄钟</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: transparent;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      user-select: none;
+      -webkit-app-region: drag;
+    }
+
+    .container {
+      width: 340px;
+      padding: 28px 24px;
+      background: #1a1a2e;
+      border-radius: 20px;
+      box-shadow: 0 16px 48px rgba(0,0,0,0.5);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .title-bar {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      -webkit-app-region: no-drag;
+    }
+
+    .title-bar span {
+      color: #888;
+      font-size: 12px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+
+    .title-bar .btns {
+      display: flex;
+      gap: 8px;
+    }
+
+    .title-bar .btns button {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+    }
+
+    .btn-close { background: #ff5f57; }
+    .btn-min { background: #febc2e; }
+    .btn-close:hover { background: #e0443e; }
+    .btn-min:hover { background: #d4a017; }
+
+    .timer-ring {
+      position: relative;
+      width: 220px;
+      height: 220px;
+      margin: 8px 0 20px;
+      -webkit-app-region: no-drag;
+    }
+
+    .timer-ring svg {
+      transform: rotate(-90deg);
+      width: 100%;
+      height: 100%;
+    }
+
+    .timer-ring .bg {
+      fill: none;
+      stroke: #2a2a4a;
+      stroke-width: 6;
+    }
+
+    .timer-ring .progress {
+      fill: none;
+      stroke: #e94560;
+      stroke-width: 6;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 1s linear;
+    }
+
+    .timer-text {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+    }
+
+    .timer-text .time {
+      font-size: 48px;
+      font-weight: 700;
+      color: #eee;
+      letter-spacing: 2px;
+    }
+
+    .timer-text .mode {
+      font-size: 13px;
+      color: #888;
+      margin-top: 2px;
+      letter-spacing: 1px;
+    }
+
+    .controls {
+      display: flex;
+      gap: 16px;
+      -webkit-app-region: no-drag;
+    }
+
+    .controls button {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 2px solid #3a3a5a;
+      background: #22223a;
+      color: #eee;
+      font-size: 18px;
+      cursor: pointer;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .controls button:hover {
+      background: #2a2a4a;
+      border-color: #e94560;
+    }
+
+    .controls button.active {
+      background: #e94560;
+      border-color: #e94560;
+    }
+
+    .session-count {
+      color: #aaa;
+      font-size: 12px;
+      margin-top: 16px;
+      letter-spacing: 1px;
+      -webkit-app-region: no-drag;
+    }
+
+    .session-count span {
+      color: #e94560;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="title-bar">
+      <span>番茄钟</span>
+      <div class="btns">
+        <button class="btn-min" onclick="minimize()" title="最小化"></button>
+        <button class="btn-close" onclick="hideWin()" title="关闭"></button>
+      </div>
+    </div>
+
+    <div class="timer-ring">
+      <svg viewBox="0 0 200 200">
+        <circle class="bg" cx="100" cy="100" r="90"/>
+        <circle class="progress" id="progress" cx="100" cy="100" r="90"
+          stroke-dasharray="565.48"
+          stroke-dashoffset="0"/>
+      </svg>
+      <div class="timer-text">
+        <div class="time" id="display">25:00</div>
+        <div class="mode" id="mode-label">专注</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-start" onclick="toggleTimer()">▶</button>
+      <button id="btn-reset" onclick="resetTimer()">↺</button>
+      <button id="btn-skip" onclick="skipTimer()">⏭</button>
+    </div>
+
+    <div class="session-count">
+      已完成 <span id="count">0</span> 个番茄
+    </div>
+  </div>
+
+  <script>
+    const { ipcRenderer } = require('electron');
+
+    const WORK_TIME = 25 * 60;
+    const BREAK_TIME = 5 * 60;
+    const CIRCUMFERENCE = 2 * Math.PI * 90; // ~565.48
+
+    let timeLeft = WORK_TIME;
+    let totalTime = WORK_TIME;
+    let isWorking = true;
+    let isRunning = false;
+    let interval = null;
+    let sessionCount = 0;
+    let tickAudioCtx = null;
+
+    const display = document.getElementById('display');
+    const modeLabel = document.getElementById('mode-label');
+    const progress = document.getElementById('progress');
+    const countEl = document.getElementById('count');
+    const btnStart = document.getElementById('btn-start');
+    const btnReset = document.getElementById('btn-reset');
+
+    function formatTime(seconds) {
+      const m = Math.floor(seconds / 60);
+      const s = seconds % 60;
+      return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    }
+
+    function updateDisplay() {
+      display.textContent = formatTime(timeLeft);
+      const offset = CIRCUMFERENCE * (1 - timeLeft / totalTime);
+      progress.style.strokeDashoffset = offset;
+
+      const title = isWorking
+        ? `🍅 ${formatTime(timeLeft)} - 专注`
+        : `☕ ${formatTime(timeLeft)} - 休息`;
+      document.title = title;
+      modeLabel.textContent = isWorking ? '专注' : '休息';
+      ipcRenderer.send('set-title', { title });
+    }
+
+    function playTick() {
+      try {
+        if (!tickAudioCtx) tickAudioCtx = new AudioContext();
+        const osc = tickAudioCtx.createOscillator();
+        const gain = tickAudioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.1, tickAudioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, tickAudioCtx.currentTime + 0.1);
+        osc.connect(gain);
+        gain.connect(tickAudioCtx.destination);
+        osc.start(tickAudioCtx.currentTime);
+        osc.stop(tickAudioCtx.currentTime + 0.1);
+      } catch (_) {}
+    }
+
+    function playAlarm() {
+      try {
+        const ctx = new AudioContext();
+        for (let i = 0; i < 3; i++) {
+          setTimeout(() => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = i === 0 ? 660 : 880;
+            gain.gain.setValueAtTime(0.2, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(ctx.currentTime);
+            osc.stop(ctx.currentTime + 0.3);
+          }, i * 200);
+        }
+      } catch (_) {}
+    }
+
+    function notify(title, body) {
+      ipcRenderer.send('send-notification', { title, body });
+      playAlarm();
+    }
+
+    function toggleTimer() {
+      if (isRunning) {
+        pauseTimer();
+      } else {
+        startTimer();
+      }
+    }
+
+    function startTimer() {
+      isRunning = true;
+      btnStart.textContent = '⏸';
+      btnStart.classList.add('active');
+      interval = setInterval(tick, 1000);
+      tick();
+    }
+
+    function pauseTimer() {
+      isRunning = false;
+      btnStart.textContent = '▶';
+      btnStart.classList.remove('active');
+      clearInterval(interval);
+      interval = null;
+    }
+
+    function tick() {
+      if (timeLeft <= 0) {
+        clearInterval(interval);
+        interval = null;
+        switchMode();
+        return;
+      }
+      timeLeft--;
+      if (timeLeft <= 3 && timeLeft > 0) {
+        playTick();
+      }
+      updateDisplay();
+    }
+
+    function switchMode() {
+      if (isWorking) {
+        sessionCount++;
+        countEl.textContent = sessionCount;
+        notify('番茄完成！', `已完成 ${sessionCount} 个番茄，休息一下吧。`);
+        isWorking = false;
+        timeLeft = BREAK_TIME;
+        totalTime = BREAK_TIME;
+        progress.style.stroke = '#4ecca3';
+      } else {
+        notify('休息结束！', '该开始下一个番茄了。');
+        isWorking = true;
+        timeLeft = WORK_TIME;
+        totalTime = WORK_TIME;
+        progress.style.stroke = '#e94560';
+      }
+      updateDisplay();
+      startTimer();
+    }
+
+    function resetTimer() {
+      pauseTimer();
+      if (isWorking) {
+        timeLeft = WORK_TIME;
+        totalTime = WORK_TIME;
+        progress.style.stroke = '#e94560';
+      } else {
+        timeLeft = BREAK_TIME;
+        totalTime = BREAK_TIME;
+        progress.style.stroke = '#4ecca3';
+      }
+      updateDisplay();
+    }
+
+    function skipTimer() {
+      pauseTimer();
+      switchMode();
+    }
+
+    function minimize() {
+      ipcRenderer.send('minimize-window');
+    }
+
+    function hideWin() {
+      ipcRenderer.send('close-window');
+    }
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        toggleTimer();
+      }
+    });
+
+    // Init
+    progress.style.strokeDasharray = CIRCUMFERENCE;
+    updateDisplay();
+  </script>
+</body>
+</html>
